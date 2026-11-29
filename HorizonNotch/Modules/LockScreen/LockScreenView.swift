@@ -103,22 +103,12 @@ struct LockScreenView: View {
         .environment(\.coverTint, nowPlaying.artwork != nil ? nowPlaying.accent : .white)
         .animation(spring, value: shownInfo == nil)
         .onAppear { heldInfo = nowPlaying.info }
-        .onChange(of: nowPlaying.info) { _, new in
-            if let new {
-                heldInfo = new
-            } else {
-                // Really stopped: let go after two seconds.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    if nowPlaying.info == nil { heldInfo = nil }
-                }
-            }
-        }
+        .onChange(of: nowPlaying.info) { _, new in hold(new) }
         .animation(spring, value: state.large)
         .animation(spring, value: state.lyrics)
         .animation(Date().timeIntervalSince(shownAt) < 2 ? nil : spring, value: lyricsAvailable)
         .animation(spring, value: state.miniLyrics)
-        .task(id: (nowPlaying.info?.artist ?? "") + "|" + (nowPlaying.info?.title ?? "") + "|"
-                  + String(nowPlaying.info?.artworkID ?? 0)) {
+        .task(id: artworkKey) {
             // Wait for the player's own artwork: it decides whether a hi-res
             // hit is the same cover.
             if nowPlaying.info?.artworkID != 0 && nowPlaying.artwork == nil { return }
@@ -127,16 +117,33 @@ struct LockScreenView: View {
         // While locked: the lyrics (LRCLIB, cached), so the large player
         // knows whether there are any – without them it shows only the
         // cover, even when "cover and lyrics" is the start view.
-        .task(id: (nowPlaying.info?.artist ?? "") + "|" + (nowPlaying.info?.title ?? "")) {
+        .task(id: songKey) {
             guard let info = nowPlaying.info else { return }
             lyrics.load(for: info)
         }
         // The moving cover is looked up as soon as the lock screen shows
         // (then remembered for the session) and buffered once the player is
         // large, so it is ready when it is needed.
-        .task(id: (nowPlaying.info?.artist ?? "") + "|" + (nowPlaying.info?.title ?? "") + (state.large ? "|large" : "")) {
+        .task(id: motionKey) {
             await motion.load(for: nowPlaying.info)
             if state.large { motion.prepare() }
+        }
+    }
+
+    // Task keys, kept apart so the body stays quick to type-check.
+    private var songKey: String { (nowPlaying.info?.artist ?? "") + "|" + (nowPlaying.info?.title ?? "") }
+    private var artworkKey: String { songKey + "|" + String(nowPlaying.info?.artworkID ?? 0) }
+    private var motionKey: String { songKey + (state.large ? "|large" : "") }
+
+    /// Keeps the last song through a short gap without one.
+    private func hold(_ new: NowPlayingInfo?) {
+        if let new {
+            heldInfo = new
+            return
+        }
+        // Really stopped: let go after two seconds.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if nowPlaying.info == nil { heldInfo = nil }
         }
     }
 
