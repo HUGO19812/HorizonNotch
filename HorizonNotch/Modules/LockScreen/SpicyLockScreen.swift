@@ -42,6 +42,7 @@ struct SpicyLockScreen: View {
     /// grown to the video's size, so the video never shows inside the card.
     @State private var videoVisible = false
     @State private var palette: [Color] = []
+    @State private var heldImage: NSImage?
     @State private var controlsVisible = true
     @State private var lastMouse = NSEvent.mouseLocation
     @State private var hideWork: DispatchWorkItem?
@@ -57,7 +58,10 @@ struct SpicyLockScreen: View {
     /// background (or the moving cover, darkened there).
     private var top: CGFloat { size.height * 0.27 }
     private var lineSize: CGFloat { max(28, size.height * 0.045) }
-    private var image: NSImage? { artwork ?? nowPlaying.artwork }
+    /// The cover; the last one is kept for a moment while the player
+    /// reports none (it does briefly when skipping), so the background
+    /// blends from it into the next one instead of dipping to grey.
+    private var image: NSImage? { artwork ?? nowPlaying.artwork ?? heldImage }
     private var mode: Mode {
         switch (moving, showLyrics) {
         case (false, false): return .card
@@ -170,10 +174,21 @@ struct SpicyLockScreen: View {
             // straight away.
             moving = motion.ready
             videoVisible = false
+            heldImage = artwork ?? nowPlaying.artwork
             updatePalette()
             scheduleHide()
         }
         .onChange(of: image) { _, _ in updatePalette() }
+        .onChange(of: artwork ?? nowPlaying.artwork) { _, new in
+            if let new {
+                heldImage = new
+            } else {
+                // A song without a cover after all: let go after two seconds.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    if (artwork ?? nowPlaying.artwork) == nil { heldImage = nil }
+                }
+            }
+        }
         .onChange(of: motion.ready) { _, ready in
             if ready {
                 // First the still cover grows from its card to the video's

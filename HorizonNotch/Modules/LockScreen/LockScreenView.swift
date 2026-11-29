@@ -49,6 +49,11 @@ struct LockScreenView: View {
     /// When the lock screen appeared: right after it, a song turning out to
     /// have no lyrics switches to the cover without a visible move.
     @State private var shownAt = Date()
+    /// The last song, kept for a moment when the player briefly reports
+    /// none (it does when skipping): the large player stays and its
+    /// background blends into the next song as when a song ends by itself.
+    @State private var heldInfo: NowPlayingInfo?
+    private var shownInfo: NowPlayingInfo? { nowPlaying.info ?? heldInfo }
 
     private var spring: Animation { .spring(response: 0.5, dampingFraction: 0.86) }
 
@@ -56,7 +61,7 @@ struct LockScreenView: View {
         GeometryReader { proxy in
             let size = proxy.size
             ZStack {
-                if let info = nowPlaying.info, state.large {
+                if let info = shownInfo, state.large {
                     // Large cover, with or without lyrics: one view, so the
                     // lyrics slide in instead of the screen being swapped.
                     SpicyLockScreen(nowPlaying: nowPlaying, lyrics: lyrics, motion: motion, info: info, size: size,
@@ -76,7 +81,7 @@ struct LockScreenView: View {
                             .position(x: size.width / 2, y: size.height * 0.285)
                             .transition(.opacity)
                     }
-                    if let info = nowPlaying.info {
+                    if let info = shownInfo {
                         if state.miniLyrics {
                             // Over the wallpaper, between the widgets and the card.
                             let top = size.height * 0.285 + 40
@@ -96,7 +101,18 @@ struct LockScreenView: View {
         }
         .environment(\.colorScheme, .dark)
         .environment(\.coverTint, nowPlaying.artwork != nil ? nowPlaying.accent : .white)
-        .animation(spring, value: nowPlaying.info == nil)
+        .animation(spring, value: shownInfo == nil)
+        .onAppear { heldInfo = nowPlaying.info }
+        .onChange(of: nowPlaying.info) { _, new in
+            if let new {
+                heldInfo = new
+            } else {
+                // Really stopped: let go after two seconds.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    if nowPlaying.info == nil { heldInfo = nil }
+                }
+            }
+        }
         .animation(spring, value: state.large)
         .animation(spring, value: state.lyrics)
         .animation(Date().timeIntervalSince(shownAt) < 2 ? nil : spring, value: lyricsAvailable)
