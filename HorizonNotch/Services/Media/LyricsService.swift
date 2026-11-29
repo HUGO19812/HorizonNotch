@@ -55,18 +55,22 @@ final class LyricsService: ObservableObject {
                      URLQueryItem(name: "artist_name", value: info.artist)]
         if !info.album.isEmpty { items.append(URLQueryItem(name: "album_name", value: info.album)) }
         if info.duration > 0 { items.append(URLQueryItem(name: "duration", value: String(Int(info.duration.rounded())))) }
-        request(path: "get", items: items) { [weak self] object in
-            if let synced = (object as? [String: Any])?["syncedLyrics"] as? String {
-                self?.finish(key: key, lines: Self.parse(synced))
-            } else {
-                // No exact match (e.g. different album): search by fields,
-                // then free text with the title stripped of "(…)" / "- Edit".
+        // The exact recording first (LRCLIB's "get" matches the length to
+        // ±2 s): with the album, then without – album names often differ
+        // between the player and LRCLIB. Then searches, taking only a
+        // version of about the same length: another one (radio edit, live,
+        // extended) would run early or late all through.
+        let exact = items.filter { $0.name != "album_name" }
+        let query = "\(info.artist) \(Self.baseTitle(info.title))"
+        getSynced(items) { [weak self] synced in
+            if let synced { self?.finish(key: key, lines: Self.parse(synced)); return }
+            self?.getSynced(info.album.isEmpty || info.duration <= 0 ? nil : exact) { synced in
+                if let synced { self?.finish(key: key, lines: Self.parse(synced)); return }
                 self?.request(path: "search", items: Array(items.prefix(2))) { object in
                     if let synced = Self.bestMatch(in: object, duration: info.duration) {
                         self?.finish(key: key, lines: Self.parse(synced))
                         return
                     }
-                    let query = "\(info.artist) \(Self.baseTitle(info.title))"
                     self?.request(path: "search", items: [URLQueryItem(name: "q", value: query)]) { object in
                         self?.finish(key: key, lines: Self.parse(Self.bestMatch(in: object, duration: info.duration) ?? ""))
                     }
@@ -75,13 +79,24 @@ final class LyricsService: ObservableObject {
         }
     }
 
-    /// Synced lyrics of the search hit closest in length to the track.
+    /// LRCLIB's exact lookup; nil items = skip it.
+    private func getSynced(_ items: [URLQueryItem]?, completion: @escaping (String?) -> Void) {
+        guard let items else { completion(nil); return }
+        request(path: "get", items: items) { object in
+            let synced = (object as? [String: Any])?["syncedLyrics"] as? String
+            completion(synced?.isEmpty == false ? synced : nil)
+        }
+    }
+
+    /// Synced lyrics of the search hit closest in length to the track – if
+    /// it is at most 8 s off; a longer or shorter version is another
+    /// recording whose lines would come early or late throughout.
     private static func bestMatch(in object: Any?, duration: Double) -> String? {
         let hits = ((object as? [[String: Any]]) ?? []).filter { ($0["syncedLyrics"] as? String)?.isEmpty == false }
-        let best = duration > 0
-            ? hits.min { abs(($0["duration"] as? Double ?? 0) - duration) < abs(($1["duration"] as? Double ?? 0) - duration) }
-            : hits.first
-        return best?["syncedLyrics"] as? String
+        guard duration > 0 else { return hits.first?["syncedLyrics"] as? String }
+        func gap(_ hit: [String: Any]) -> Double { abs((hit["duration"] as? Double ?? 0) - duration) }
+        guard let best = hits.min(by: { gap($0) < gap($1) }), gap(best) <= 8 else { return nil }
+        return best["syncedLyrics"] as? String
     }
 
     private static func baseTitle(_ title: String) -> String {
