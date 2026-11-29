@@ -24,6 +24,10 @@ final class MediaModule: NotchModule {
     private var peekWork: DispatchWorkItem?
     /// Waiting for the new song's cover before its peek shows.
     private var coverWait: AnyCancellable?
+    /// The peek's colour: the cover's, kept through the moment between two
+    /// songs when the player reports no cover (its colour is white then).
+    @Published private var coverTint: Color = .white
+    private var tintWork: DispatchWorkItem?
     private var launchedAt = Date()
 
     init(service: NowPlayingService) {
@@ -32,6 +36,28 @@ final class MediaModule: NotchModule {
         service.$info.sink { [weak self] info in self?.infoChanged(to: info) }.store(in: &subscriptions)
         settings.$albumTint.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         service.userSeeked.sink { [weak self] delta in self?.seeked(by: delta) }.store(in: &subscriptions)
+        coverTint = service.accent
+        service.$artwork.sink { [weak self] artwork in self?.coverChanged(artwork) }.store(in: &subscriptions)
+    }
+
+    /// A new cover gives its colour (worked out right after it); no cover
+    /// turns the colour white only if it stays so for a moment – a song
+    /// that really has none.
+    private func coverChanged(_ artwork: NSImage?) {
+        tintWork?.cancel()
+        if artwork != nil {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.coverTint = self.service.accent
+            }
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.service.artwork == nil else { return }
+            self.coverTint = .white
+        }
+        tintWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     /// A peek is a short notification, so it outranks the timer for its
@@ -75,12 +101,14 @@ final class MediaModule: NotchModule {
     /// before or with the title doesn't count.
     private func showSongPeek(_ kind: Peek, for info: NowPlayingInfo) {
         coverWait = nil
-        guard settings.albumTint, info.artworkID != 0 else {
+        guard settings.albumTint else {
             showPeek(kind)
             return
         }
         coverWait = service.$artwork
             .dropFirst()
+            // "No cover" between two songs doesn't count.
+            .compactMap { $0 }
             .map { _ in () }
             .timeout(.seconds(1), scheduler: DispatchQueue.main)
             .first()
@@ -138,7 +166,7 @@ final class MediaModule: NotchModule {
     }
 
     /// Album colour when tinting is on, else grey – like the rest of the island.
-    var peekColor: Color { settings.albumTint ? service.accent : Color(white: 0.7) }
+    var peekColor: Color { settings.albumTint ? coverTint : Color(white: 0.7) }
 
     /// "+15 s" / "−10 s" after a seek, nil otherwise.
     var peekDetail: String? {
