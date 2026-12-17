@@ -1646,6 +1646,79 @@ private struct ClaudeSettings: View {
     }
 }
 
+/// Like the clock settings of macOS: where the large clock shows, its
+/// face as tiles of "12" and its weight.
+private struct ClockSettingsSection: View {
+    @ObservedObject private var settings = AppSettings.shared
+
+    private var faces: [(id: String, title: String)] {
+        let system = ClockStyle.systemFaces.map { (id: $0.name, title: $0.title) }
+        return [(id: "", title: L("Wie macOS", "As in macOS"))] + (system.isEmpty ? ClockStyle.sfDesigns : system)
+    }
+
+    var body: some View {
+        Section {
+            Picker(L("Große Uhr zeigen", "Show large clock"), selection: $settings.lockClockShow) {
+                Text(L("Bildschirmschoner und großes Cover", "Screen saver and large cover")).tag(LockClockShow.everywhere)
+                Text(L("Nur Bildschirmschoner", "Screen saver only")).tag(LockClockShow.screenSaver)
+                Text(L("Nie", "Never")).tag(LockClockShow.never)
+            }
+            Group {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L("Schrift", "Font"))
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
+                        let all = faces
+                        ForEach(all.indices, id: \.self) { index in
+                            tile(all[index])
+                        }
+                    }
+                }
+                LabeledContent(L("Stärke", "Weight")) {
+                    HStack(spacing: 10) {
+                        Text("12").font(.system(size: 13, weight: .ultraLight))
+                        Slider(value: Binding(get: { settings.lockClockWeight < 0 ? 0.5 : settings.lockClockWeight },
+                                              set: { settings.lockClockWeight = $0 }),
+                               in: 0...1)
+                        Text("12").font(.system(size: 13, weight: .heavy))
+                        Button(L("Wie macOS", "As in macOS")) { settings.lockClockWeight = -1 }
+                            .disabled(settings.lockClockWeight < 0)
+                    }
+                }
+            }
+            .disabled(settings.lockClockShow == .never)
+        } header: {
+            Text(L("Uhr", "Clock"))
+        } footer: {
+            note("Die große Uhr, die Horizon Notch über dem großen Cover und auf dem Bildschirmschoner zeichnet. „Wie macOS“ übernimmt Schrift und Stärke aus Systemeinstellungen → Sperrbildschirm.",
+                 "The large clock Horizon Notch draws over the large cover and on the screen saver. “As in macOS” takes font and weight from System Settings → Lock Screen.")
+        }
+    }
+
+    private func tile(_ face: (id: String, title: String)) -> some View {
+        let selected = settings.lockClockFont == face.id
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Button { settings.lockClockFont = face.id } label: {
+            VStack(spacing: 4) {
+                Text("12")
+                    .font(Font(ClockStyle.font(id: face.id, fraction: settings.lockClockWeight, size: 34)))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .frame(height: 42)
+                Text(face.title)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(shape.fill(Color.primary.opacity(0.05)))
+            .overlay(shape.strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: selected ? 2.5 : 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct LockScreenSettings: View {
     let appDelegate: AppDelegate
     @ObservedObject private var settings = AppSettings.shared
@@ -1700,6 +1773,7 @@ private struct LockScreenSettings: View {
                 note("Nur solange etwas läuft. Startet mit der gewählten Ansicht; ein Klick aufs Cover wechselt zwischen klein und groß, der Songtext-Knopf blendet die Lyrics ein und aus. Nutzt eine nicht dokumentierte Systemschnittstelle und kann nach macOS-Updates ausfallen.",
                      "Only while something plays. Starts with the chosen view; clicking the cover switches between small and large, the lyrics button shows and hides the lyrics. Uses an undocumented system interface and may break after macOS updates.")
             }
+            ClockSettingsSection()
             Section {
                 Toggle(L("Als Bildschirmschoner, wenn Musik läuft", "As screen saver while music plays"), isOn: $settings.screenSaverEnabled)
                 Picker(L("Starten nach", "Start after"), selection: $settings.screenSaverDelay) {

@@ -58,6 +58,18 @@ enum HUDBarColor: String, CaseIterable, Identifiable {
 }
 
 /// What the lock screen player shows first after locking.
+/// When the large clock is drawn by Horizon Notch (the system's own clock
+/// stays as macOS shows it).
+enum LockClockShow: String, CaseIterable, Identifiable {
+    /// On the screen saver and over the large cover on the lock screen.
+    case everywhere
+    /// Only on the screen saver.
+    case screenSaver
+    /// Never.
+    case never
+    var id: String { rawValue }
+}
+
 enum LockScreenStart: String, CaseIterable, Identifiable {
     /// The small glass card.
     case compact
@@ -166,6 +178,13 @@ final class AppSettings: ObservableObject {
     @Published var lockWidgetEvent: Bool { didSet { defaults.set(lockWidgetEvent, forKey: "lockWidgetEvent") } }
     /// The clock over the large cover takes the cover's colour.
     @Published var lockClockTint: Bool { didSet { defaults.set(lockClockTint, forKey: "lockClockTint") } }
+    /// Where the large clock is shown.
+    @Published var lockClockShow: LockClockShow { didSet { defaults.set(lockClockShow.rawValue, forKey: "lockClockShow") } }
+    /// The clock's face: "" = as set in macOS, otherwise the PostScript name
+    /// of one of the system's clock faces or "sf.<design>".
+    @Published var lockClockFont: String { didSet { defaults.set(lockClockFont, forKey: "lockClockFont") } }
+    /// Weight from 0 (thinnest) to 1 (boldest); below 0 = as set in macOS.
+    @Published var lockClockWeight: Double { didSet { defaults.set(lockClockWeight, forKey: "lockClockWeight") } }
     /// Cover and lyrics on the lock screen in the Spicy Lyrics look (off =
     /// the cover with the card and the lyrics beside it).
     @Published var lockScreenStart: LockScreenStart { didSet { defaults.set(lockScreenStart.rawValue, forKey: "lockScreenStart") } }
@@ -289,6 +308,9 @@ final class AppSettings: ObservableObject {
         lockWidgetHeadphones = defaults.object(forKey: "lockWidgetHeadphones") as? Bool ?? true
         lockWidgetEvent = defaults.object(forKey: "lockWidgetEvent") as? Bool ?? false
         lockClockTint = defaults.bool(forKey: "lockClockTint")
+        lockClockShow = LockClockShow(rawValue: defaults.string(forKey: "lockClockShow") ?? "") ?? .everywhere
+        lockClockFont = defaults.string(forKey: "lockClockFont") ?? ""
+        lockClockWeight = defaults.object(forKey: "lockClockWeight") as? Double ?? -1
         lockScreenStart = LockScreenStart(rawValue: defaults.string(forKey: "lockScreenStart") ?? "") ?? .compact
         // Clearer glass by default; the old default 0.6 moves up once.
         let storedTransparency = defaults.object(forKey: "lockScreenTransparency") as? Double

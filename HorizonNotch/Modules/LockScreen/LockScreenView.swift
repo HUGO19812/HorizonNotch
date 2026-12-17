@@ -1,5 +1,6 @@
 import AppKit
 import EventKit
+import ImageIO
 import OpenDirectory
 import SwiftUI
 
@@ -72,8 +73,10 @@ struct LockScreenView: View {
                                     minimize: { state.large = false; state.lyrics = false },
                                     close: onClose)
                     .transition(.opacity)
-                    LockClock(size: size, tint: settings.lockClockTint && nowPlaying.artwork != nil ? nowPlaying.accent : nil)
-                        .transition(.opacity)
+                    if settings.lockClockShow == .everywhere || (drawsClock && settings.lockClockShow == .screenSaver) {
+                        LockClock(size: size, tint: settings.lockClockTint && nowPlaying.artwork != nil ? nowPlaying.accent : nil)
+                            .transition(.opacity)
+                    }
                 } else {
                     if settings.lockScreenStatusRow {
                         // Just below the system clock.
@@ -171,6 +174,7 @@ struct LockScreenView: View {
 struct LockClock: View {
     let size: CGSize
     let tint: Color?
+    @ObservedObject private var settings = AppSettings.shared
 
     // Where macOS puts them, as a share of the screen height.
     private var dateY: CGFloat { size.height * 0.1066 }
@@ -179,11 +183,13 @@ struct LockClock: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
             ZStack {
-                if tint == nil, SystemClock.isAvailable {
+                if tint == nil, SystemClock.isAvailable, !ClockStyle.usesSFDesign {
                     SystemClockView(part: .date, minute: context.date)
                         .frame(width: 600, height: 60)
                         .position(x: size.width / 2, y: dateY)
                     SystemClockView(part: .time, minute: context.date)
+                        // A new face or weight builds the view anew.
+                        .id("\(settings.lockClockFont)|\(settings.lockClockWeight)")
                         .frame(width: 900, height: 240)
                         .position(x: size.width / 2, y: timeY)
                 } else {
@@ -219,6 +225,9 @@ struct LockClock: View {
 
     private var timeFont: Font {
         let points = 156.38 * size.height / 1117
+        if ClockStyle.usesSFDesign {
+            return Font(ClockStyle.font(id: settings.lockClockFont, fraction: settings.lockClockWeight, size: points))
+        }
         if let system = SystemClock.timeFont, let scaled = NSFont(descriptor: system.fontDescriptor, size: points) {
             return Font(scaled)
         }
@@ -314,12 +323,16 @@ private struct LiquidPlayerCard<Artwork: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        let crafted = overWallpaper && Wallpaper.shared.image != nil
+        // A moving wallpaper (Pro Light, Aerials, dynamic …) has no still
+        // matching what is shown: no picture is laid behind the card then.
+        let crafted = overWallpaper && Wallpaper.shared.image != nil && !Wallpaper.shared.isLive
+        // Over a moving wallpaper only the light of the glass is drawn.
+        let lightOnly = overWallpaper && Wallpaper.shared.isLive
         // Clear glass over the picture has no tint at all; the transparency
         // slider shades the other looks.
         // Over our own cover backdrop the system's clear Liquid Glass sees
         // the picture, so it needs no shade either.
-        let solid = (crafted && settings.lockGlassStyle != .frosted) || (!overWallpaper && Self.systemGlass)
+        let solid = ((crafted || lightOnly) && settings.lockGlassStyle != .frosted) || (!overWallpaper && Self.systemGlass)
             ? 0 : 1 - min(max(settings.lockScreenTransparency, 0), 1)
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 14) {
@@ -382,8 +395,12 @@ private struct LiquidPlayerCard<Artwork: View>: View {
                 // Transparency slider: 100 % = perfectly clear glass, lower
                 // values frost and shade it more and more.
                 let frosted = settings.lockGlassStyle == .frosted
-                if overWallpaper && Wallpaper.shared.image != nil {
+                if crafted {
                     CraftedGlass(shape: shape, frost: frosted ? 1 : 0)
+                } else if lightOnly {
+                    // Only light on the rim; the moving picture shows through
+                    // (frosted is shaded by the slider below).
+                    LiquidGlassView(cornerRadius: 28)
                 } else if #available(macOS 26.0, *) {
                     Color.clear.glassEffect(overWallpaper && frosted ? .regular : .clear, in: shape)
                 } else {
@@ -538,13 +555,63 @@ final class Wallpaper: ObservableObject {
     /// Read from the login window's own record of the lock screen picture:
     /// only a plain picture ("….image") stands still.
     private static var lockScreenIsLive: Bool {
-        guard let uid = generatedUID,
-              let data = try? Data(contentsOf: URL(fileURLWithPath: "/var/db/Wallpapers/\(uid)/Metadata.plist")),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let content = plist["Content"] as? [String: Any],
-              let provider = (content["Choices"] as? [[String: Any]])?.first?["Provider"] as? String
-        else { return false }
-        return !provider.hasSuffix(".image")
+        if let uid = generatedUID,
+           let data = try? Data(contentsOf: URL(fileURLWithPath: "/var/db/Wallpapers/\(uid)/Metadata.plist")),
+           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let content = plist["Content"] as? [String: Any],
+           let choice = (content["Choices"] as? [[String: Any]])?.first,
+           let provider = choice["Provider"] as? String {
+            return !provider.hasSuffix(".image") || choiceIsDynamic(choice)
+        }
+        // No record from the login window: ask the wallpaper store. A
+        // moving or system-made picture there counts as moving.
+        if let choice = storeChoice() {
+            return !((choice["Provider"] as? String)?.hasSuffix(".image") ?? false) || choiceIsDynamic(choice)
+        }
+        return false
+    }
+
+    /// A picture file that changes by itself: a dynamic HEIC (several
+    /// pictures, one per time of day) or one of Apple's moving wallpapers.
+    private static func choiceIsDynamic(_ choice: [String: Any]) -> Bool {
+        guard let url = choiceURL(choice) else { return false }
+        let path = url.path.lowercased()
+        if path.contains("/.wallpapers/") || path.hasSuffix(".mov") || path.hasSuffix(".madesktop") { return true }
+        guard path.hasSuffix(".heic"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
+        return CGImageSourceGetCount(source) > 1
+    }
+
+    private static func choiceURL(_ choice: [String: Any]) -> URL? {
+        guard let configuration = choice["Configuration"] as? Data,
+              let settings = try? PropertyListSerialization.propertyList(from: configuration, format: nil) as? [String: Any],
+              let url = settings["url"] as? [String: Any],
+              let relative = url["relative"] as? String
+        else { return nil }
+        return URL(string: relative)
+    }
+
+    /// The wallpaper store's newest desktop choice, whatever its kind.
+    private static func storeChoice() -> [String: Any]? {
+        let storeURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
+        guard let data = try? Data(contentsOf: storeURL),
+              let store = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return nil }
+        var best: (date: Date, choice: [String: Any]?)?
+        func visit(_ node: [String: Any]) {
+            if let desktop = node["Desktop"] as? [String: Any] {
+                let date = (desktop["LastUse"] as? Date) ?? (desktop["LastSet"] as? Date) ?? .distantPast
+                if date > (best?.date ?? .distantPast) {
+                    best = (date, ((desktop["Content"] as? [String: Any])?["Choices"] as? [[String: Any]])?.first)
+                }
+            }
+            for value in node.values {
+                if let child = value as? [String: Any] { visit(child) }
+            }
+        }
+        visit(store)
+        return best?.choice
     }
 
     static let generatedUID: String? = {
