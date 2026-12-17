@@ -601,6 +601,20 @@ final class Wallpaper: ObservableObject {
         return URL(string: relative)
     }
 
+    /// A place's desktop entry: "Desktop", or – when desktop and lock screen
+    /// share one wallpaper ("Type" = "linked") – the shared entry instead.
+    private static func desktopEntry(in node: [String: Any]) -> [String: Any]? {
+        if let desktop = node["Desktop"] as? [String: Any] { return desktop }
+        // Any other entry with wallpaper content, except the screen saver's.
+        for (key, value) in node where key != "Idle" {
+            if let entry = value as? [String: Any],
+               (entry["Content"] as? [String: Any])?["Choices"] is [[String: Any]] {
+                return entry
+            }
+        }
+        return nil
+    }
+
     /// The wallpaper store's newest desktop choice, whatever its kind.
     private static func storeChoice() -> (date: Date, choice: [String: Any]?)? {
         let storeURL = FileManager.default.homeDirectoryForCurrentUser
@@ -610,7 +624,7 @@ final class Wallpaper: ObservableObject {
         else { return nil }
         var best: (date: Date, choice: [String: Any]?)?
         func visit(_ node: [String: Any]) {
-            if let desktop = node["Desktop"] as? [String: Any] {
+            if let desktop = Self.desktopEntry(in: node) {
                 let date = (desktop["LastUse"] as? Date) ?? (desktop["LastSet"] as? Date) ?? .distantPast
                 if date > (best?.date ?? .distantPast) {
                     best = (date, ((desktop["Content"] as? [String: Any])?["Choices"] as? [[String: Any]])?.first)
@@ -648,7 +662,7 @@ final class Wallpaper: ObservableObject {
 
         var best: (date: Date, url: URL?)?
         func visit(_ node: [String: Any], path: String) {
-            if let desktop = node["Desktop"] as? [String: Any] {
+            if let desktop = Self.desktopEntry(in: node) {
                 // Entries for another display do not count.
                 let otherDisplay = path.contains("/Displays/") && !(displayUUID.map { path.contains($0) } ?? true)
                 let date = (desktop["LastUse"] as? Date) ?? (desktop["LastSet"] as? Date) ?? .distantPast
