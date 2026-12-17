@@ -526,7 +526,15 @@ final class Wallpaper: ObservableObject {
         // and it can differ from the desktop). Then the desktop picture –
         // macOS 26+ often reports a stale one, its wallpaper store knows the
         // one actually shown.
-        guard let url = Self.lockScreenPictureURL ?? Self.storePictureURL(for: screen)
+        // The login window's file is stale when a newer wallpaper was set
+        // since it was written.
+        var lockURL = Self.lockScreenPictureURL
+        if let file = lockURL,
+           let written = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+           let newest = Self.storeChoice()?.date, newest > written.addingTimeInterval(60) {
+            lockURL = nil
+        }
+        guard let url = lockURL ?? Self.storePictureURL(for: screen)
                 ?? NSWorkspace.shared.desktopImageURL(for: screen)
         else { image = nil; cgImage = nil; return }
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
@@ -555,20 +563,22 @@ final class Wallpaper: ObservableObject {
     /// Read from the login window's own record of the lock screen picture:
     /// only a plain picture ("….image") stands still.
     private static var lockScreenIsLive: Bool {
+        // The login window's record can be stale (still the old picture
+        // after switching to a moving one), so either source saying
+        // "moving" counts.
+        var live = false
         if let uid = generatedUID,
            let data = try? Data(contentsOf: URL(fileURLWithPath: "/var/db/Wallpapers/\(uid)/Metadata.plist")),
            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
            let content = plist["Content"] as? [String: Any],
            let choice = (content["Choices"] as? [[String: Any]])?.first,
            let provider = choice["Provider"] as? String {
-            return !provider.hasSuffix(".image") || choiceIsDynamic(choice)
+            live = !provider.hasSuffix(".image") || choiceIsDynamic(choice)
         }
-        // No record from the login window: ask the wallpaper store. A
-        // moving or system-made picture there counts as moving.
-        if let choice = storeChoice() {
-            return !((choice["Provider"] as? String)?.hasSuffix(".image") ?? false) || choiceIsDynamic(choice)
+        if !live, let choice = storeChoice()?.choice {
+            live = !((choice["Provider"] as? String)?.hasSuffix(".image") ?? false) || choiceIsDynamic(choice)
         }
-        return false
+        return live
     }
 
     /// A picture file that changes by itself: a dynamic HEIC (several
@@ -592,7 +602,7 @@ final class Wallpaper: ObservableObject {
     }
 
     /// The wallpaper store's newest desktop choice, whatever its kind.
-    private static func storeChoice() -> [String: Any]? {
+    private static func storeChoice() -> (date: Date, choice: [String: Any]?)? {
         let storeURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
         guard let data = try? Data(contentsOf: storeURL),
@@ -611,7 +621,7 @@ final class Wallpaper: ObservableObject {
             }
         }
         visit(store)
-        return best?.choice
+        return best
     }
 
     static let generatedUID: String? = {
