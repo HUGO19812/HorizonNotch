@@ -247,7 +247,12 @@ private struct ExpandedContent: View {
                 // the left, so the page below stays as it is.
                 .overlay(alignment: .leading) {
                     if let hud = coordinator.transientModule, hud.id == "hud" {
-                        hud.transientView()
+                        // Compact, so it stays in the wing left of the
+                        // notch instead of reaching under it.
+                        HStack(spacing: 8) {
+                            hud.compactLeading().frame(width: 20)
+                            hud.compactTrailing().fixedSize()
+                        }
                             .padding(.horizontal, 10)
                             .frame(height: 24)
                             .background(Capsule().fill(Color(white: 0.1))
