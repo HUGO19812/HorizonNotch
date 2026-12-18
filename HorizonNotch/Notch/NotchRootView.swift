@@ -52,7 +52,12 @@ struct NotchRootView: View {
                         // Like the menu bar fields of macOS 27.3: a dark
                         // graphite capsule, 24 pt tall, with a faint rim
                         // that catches the light at the top.
-                        .background(Capsule().fill(Color(red: 0.102, green: 0.114, blue: 0.13)))
+                        // See-through like them: the desktop behind, blurred
+                        // and darkened to about a quarter of its brightness.
+                        .background(ZStack {
+                            BehindWindowBlur()
+                            Color.black.opacity(0.62)
+                        }.clipShape(Capsule()))
                         .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.04)],
                                                                        startPoint: .top, endPoint: .bottom),
                                                         lineWidth: 0.75))
@@ -766,6 +771,21 @@ extension AnyTransition {
 }
 
 @available(macOS 26.0, *)
+/// The desktop and windows behind the panel, blurred (dark material).
+private struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        // The panel never becomes key: keep the material active anyway.
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
 private struct ClearGlassView: NSViewRepresentable {
     var cornerRadius: CGFloat
 
