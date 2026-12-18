@@ -36,7 +36,7 @@ final class NotchViewModel: ObservableObject {
 
     let coordinator: NotchCoordinator
     /// The drop beside the closed island (Claude next to the music).
-    static let bubbleSize = CGSize(width: 76, height: 30)
+    static let bubbleSize = CGSize(width: 72, height: 24)
     /// Size of the open island, from Settings → Appearance.
     static var expandedWidth: CGFloat { CGFloat(AppSettings.shared.islandWidth) }
     static var expandedContentHeight: CGFloat { CGFloat(AppSettings.shared.islandHeight) }
