@@ -139,7 +139,7 @@ private struct ClaudeBubble: View {
                 case .working:
                     if let start = session?.turnStarted {
                         Text(start, style: .timer)
-                            .font(.system(size: 13, weight: .bold).monospacedDigit())
+                            .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.white)
                     }
                 case .waiting:

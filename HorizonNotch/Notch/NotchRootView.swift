@@ -49,9 +49,14 @@ struct NotchRootView: View {
                 if state == .compact, let bubble = coordinator.bubbleModule {
                     bubble.bubbleView()
                         .frame(width: NotchViewModel.bubbleSize.width, height: NotchViewModel.bubbleSize.height)
-                        .background(Capsule().fill(Color.black))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-                        .shadow(color: bubble.compactGlow ?? .black.opacity(0.25), radius: 8, y: 2)
+                        // Like the menu bar fields of macOS 27.3: a dark
+                        // graphite capsule, 24 pt tall, with a faint rim
+                        // that catches the light at the top.
+                        .background(Capsule().fill(Color(red: 0.102, green: 0.114, blue: 0.13)))
+                        .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.04)],
+                                                                       startPoint: .top, endPoint: .bottom),
+                                                        lineWidth: 0.75))
+                        .shadow(color: bubble.compactGlow ?? .clear, radius: 8, y: 2)
                         .offset(x: NotchViewModel.bubbleSize.width + 10,
                                 y: max(0, (model.geometry.notchSize.height - NotchViewModel.bubbleSize.height) / 2))
                         .transition(.scale(scale: 0.3, anchor: .leading).combined(with: .opacity))
