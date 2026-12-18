@@ -90,13 +90,54 @@ final class PrivacyMonitor: ObservableObject {
 
     private func evaluateCameras() {
         let active = observedCameras.contains { camera in
+            guard Self.isPhysicalCamera(camera) else { return false }
             var address = Self.cmioAddress(kCMIODevicePropertyDeviceIsRunningSomewhere)
             var running = UInt32(0)
             var used = UInt32(0)
             let status = CMIOObjectGetPropertyData(camera, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &running)
             return status == noErr && running != 0
         }
-        if active != cameraActive { cameraActive = active }
+        cameraCheck?.cancel()
+        guard active != cameraActive else { return }
+        if !active {
+            cameraActive = false
+            return
+        }
+        // Only a camera that stays on counts: macOS and camera extensions
+        // open devices for a split second (e.g. when one appears or wakes).
+        let check = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let still = self.observedCameras.contains { camera in
+                guard Self.isPhysicalCamera(camera) else { return false }
+                var address = Self.cmioAddress(kCMIODevicePropertyDeviceIsRunningSomewhere)
+                var running = UInt32(0)
+                var used = UInt32(0)
+                return CMIOObjectGetPropertyData(camera, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &running) == noErr
+                    && running != 0
+            }
+            if still != self.cameraActive { self.cameraActive = still }
+        }
+        cameraCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: check)
+    }
+
+    private var cameraCheck: DispatchWorkItem?
+
+    /// Real cameras only: virtual ones (OBS, Zoom, camera extensions) and
+    /// the iPhone as Continuity Camera report "running" without macOS's
+    /// green light, e.g. while only an app's helper keeps them open.
+    private static func isPhysicalCamera(_ camera: CMIOObjectID) -> Bool {
+        var address = cmioAddress(kCMIODevicePropertyTransportType)
+        var transport = UInt32(0)
+        var used = UInt32(0)
+        guard CMIOObjectGetPropertyData(camera, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &transport) == noErr
+        else { return true }
+        let excluded: Set<UInt32> = [fourCC("virt"), fourCC("ccwd"), fourCC("ccwl"), fourCC("airp")]
+        return !excluded.contains(transport)
+    }
+
+    private static func fourCC(_ code: String) -> UInt32 {
+        code.utf8.reduce(0) { $0 << 8 | UInt32($1) }
     }
 
     // MARK: - Helpers
