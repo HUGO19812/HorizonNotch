@@ -770,7 +770,6 @@ extension AnyTransition {
     }
 }
 
-@available(macOS 26.0, *)
 /// The desktop and windows behind the panel, blurred (dark material).
 private struct BehindWindowBlur: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
@@ -786,6 +785,7 @@ private struct BehindWindowBlur: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
+@available(macOS 26.0, *)
 private struct ClearGlassView: NSViewRepresentable {
     var cornerRadius: CGFloat
 
