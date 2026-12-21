@@ -115,13 +115,56 @@ final class PrivacyMonitor: ObservableObject {
                 return CMIOObjectGetPropertyData(camera, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &running) == noErr
                     && running != 0
             }
-            if still != self.cameraActive { self.cameraActive = still }
+            if still != self.cameraActive {
+                self.cameraActive = still
+                if still { self.logRunningCameras() }
+            }
         }
         cameraCheck = check
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: check)
     }
 
     private var cameraCheck: DispatchWorkItem?
+
+    /// Which camera turned the symbol on, for tracking down false alarms:
+    /// ~/Library/Logs/HorizonNotch/camera.log (name, transport, model).
+    private func logRunningCameras() {
+        var lines: [String] = []
+        for camera in observedCameras {
+            var address = Self.cmioAddress(kCMIODevicePropertyDeviceIsRunningSomewhere)
+            var running = UInt32(0)
+            var used = UInt32(0)
+            guard CMIOObjectGetPropertyData(camera, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &running) == noErr,
+                  running != 0 else { continue }
+            var transport = UInt32(0)
+            address = Self.cmioAddress(kCMIODevicePropertyTransportType)
+            _ = CMIOObjectGetPropertyData(camera, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &transport)
+            let code = String(bytes: withUnsafeBytes(of: transport.bigEndian, Array.init), encoding: .ascii) ?? "\(transport)"
+            lines.append("\(Self.cmioString(camera, kCMIOObjectPropertyName) ?? "?") | transport \(code) | model \(Self.cmioString(camera, kCMIODevicePropertyModelUID) ?? "?")")
+        }
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withInternetDateTime])
+        let text = lines.map { "\(stamp)  \($0)\n" }.joined()
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/HorizonNotch")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("camera.log")
+        if let handle = try? FileHandle(forWritingTo: file) {
+            handle.seekToEndOfFile()
+            handle.write(Data(text.utf8))
+            try? handle.close()
+        } else {
+            try? Data(text.utf8).write(to: file)
+        }
+    }
+
+    private static func cmioString(_ object: CMIOObjectID, _ selector: Int) -> String? {
+        var address = cmioAddress(selector)
+        var value: Unmanaged<CFString>?
+        var used = UInt32(0)
+        let size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard CMIOObjectGetPropertyData(object, &address, 0, nil, size, &used, &value) == noErr,
+              let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
 
     /// Real cameras only: virtual ones (OBS, Zoom, camera extensions) and
     /// the iPhone as Continuity Camera report "running" without macOS's
