@@ -8,12 +8,19 @@ import CoreMediaIO
 /// (macOS 14.2+) for the microphone, CoreMediaIO for cameras.
 /// macOS offers no API that names the app using the camera.
 final class PrivacyMonitor: ObservableObject {
-    @Published private(set) var cameraActive = false
+    @Published private(set) var cameraActive = false {
+        didSet { updateCameraRecheck() }
+    }
     @Published private(set) var microphoneApps: [NSRunningApplication] = []
     @Published private(set) var microphoneActive = false
 
     private var observedProcesses = Set<AudioObjectID>()
     private var observedCameras = Set<CMIOObjectID>()
+    /// While a camera counts as in use, it is looked at again every few
+    /// seconds: a change notice can get lost when cameras come and go (an
+    /// iPhone as Continuity Camera), which left the symbol on with no
+    /// camera running at all.
+    private var cameraRecheck: Timer?
     private let ownPID = ProcessInfo.processInfo.processIdentifier
 
     init() {
@@ -125,6 +132,18 @@ final class PrivacyMonitor: ObservableObject {
     }
 
     private var cameraCheck: DispatchWorkItem?
+
+    private func updateCameraRecheck() {
+        if cameraActive, cameraRecheck == nil {
+            cameraRecheck = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                // The device list too, in case a camera left unnoticed.
+                self?.refreshCameras()
+            }
+        } else if !cameraActive {
+            cameraRecheck?.invalidate()
+            cameraRecheck = nil
+        }
+    }
 
     /// Which camera turned the symbol on, for tracking down false alarms:
     /// ~/Library/Logs/HorizonNotch/camera.log (name, transport, model).
